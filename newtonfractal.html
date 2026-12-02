@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Newton Fractal</title>
+  <style>
+    body { margin: 0; background: #111; overflow: hidden; font-family: sans-serif; }
+    canvas { display: block; width: 100vw; height: 100vh; cursor: crosshair; }
+    #bar {
+      position: fixed; top: 14px; left: 14px;
+      background: rgba(20, 20, 28, 0.85); color: #fff;
+      padding: 10px 14px; border-radius: 10px; font-size: 13px;
+      display: flex; gap: 12px; align-items: center;
+      border: 1px solid rgba(255,255,255,0.15);
+    }
+    button {
+      background: #7c3aed; color: white; border: none;
+      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-weight: 600;
+    }
+    button:hover { background: #6d28d9; }
+  </style>
+</head>
+<body>
+  <div id="bar">
+    <span>Scroll to Zoom • Drag to Pan</span>
+    <button id="resetBtn">Reset</button>
+  </div>
+  <canvas id="c"></canvas>
+
+  <script>
+    const canvas = document.getElementById('c');
+    const gl = canvas.getContext('webgl');
+
+    let cx = 0.0, cy = 0.0, zoom = 3.0;
+
+    const vs = `
+      attribute vec2 p;
+      void main() { gl_Position = vec4(p, 0.0, 1.0); }
+    `;
+
+    const fs = `
+      precision mediump float;
+      uniform vec2 res;
+      uniform vec2 center;
+      uniform float scale;
+
+      void main() {
+        float aspect = res.x / res.y;
+        vec2 uv = gl_FragCoord.xy / res - 0.5;
+        float zr = center.x + uv.x * scale * aspect;
+        float zi = center.y + uv.y * scale;
+
+        int root = 0;
+        float iter = 0.0;
+
+        for (int i = 0; i < 40; i++) {
+          float zr2 = zr * zr - zi * zi;
+          float zi2 = 2.0 * zr * zi;
+
+          float zr3 = zr2 * zr - zi2 * zi;
+          float zi3 = zr2 * zi + zi2 * zr;
+
+          float nr = zr3 - 1.0;
+          float ni = zi3;
+
+          float dr = 3.0 * zr2;
+          float di = 3.0 * zi2;
+          float denom = dr * dr + di * di;
+
+          if (denom < 0.000001) break;
+
+          zr -= (nr * dr + ni * di) / denom;
+          zi -= (ni * dr - nr * di) / denom;
+
+          if ((zr - 1.0)*(zr - 1.0) + zi*zi < 0.0001) { root = 1; iter = float(i); break; }
+          if ((zr + 0.5)*(zr + 0.5) + (zi - 0.866025)*(zi - 0.866025) < 0.0001) { root = 2; iter = float(i); break; }
+          if ((zr + 0.5)*(zr + 0.5) + (zi + 0.866025)*(zi + 0.866025) < 0.0001) { root = 3; iter = float(i); break; }
+        }
+
+        float shade = 1.0 - (iter / 40.0) * 0.85;
+        vec3 col = vec3(0.05, 0.05, 0.08);
+        if (root == 1) col = vec3(1.0, 0.25, 0.45) * shade;
+        if (root == 2) col = vec3(0.15, 0.9, 0.75) * shade;
+        if (root == 3) col = vec3(0.45, 0.4, 1.0) * shade;
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `;
+
+    function makeShader(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    }
+
+    const prog = gl.createProgram();
+    gl.attachShader(prog, makeShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, makeShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+
+    const verts = new Float32Array(12);
+    verts[0] = -1; verts[1] = -1;
+    verts[2] =  1; verts[3] = -1;
+    verts[4] = -1; verts[5] =  1;
+    verts[6] = -1; verts[7] =  1;
+    verts[8] =  1; verts[9] = -1;
+    verts[10] = 1; verts[11] = 1;
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
+
+    const loc = gl.getAttribLocation(prog, 'p');
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+    const uRes = gl.getUniformLocation(prog, 'res');
+    const uCenter = gl.getUniformLocation(prog, 'center');
+    const uScale = gl.getUniformLocation(prog, 'scale');
+
+    function draw() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform2f(uCenter, cx, cy);
+      gl.uniform1f(uScale, zoom);
+      gl.drawArrays(gl.TRIANGLES, 0, 6);
+    }
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const aspect = canvas.width / canvas.height;
+      const mx = (e.clientX / canvas.width - 0.5) * zoom * aspect + cx;
+      const my = (0.5 - e.clientY / canvas.height) * zoom + cy;
+      zoom *= e.deltaY > 0 ? 1.15 : 0.85;
+      cx = mx - (e.clientX / canvas.width - 0.5) * zoom * aspect;
+      cy = my - (0.5 - e.clientY / canvas.height) * zoom;
+      draw();
+    }, { passive: false });
+
+    let drag = false, lx = 0, ly = 0;
+    canvas.addEventListener('mousedown', (e) => { drag = true; lx = e.clientX; ly = e.clientY; });
+    window.addEventListener('mouseup', () => drag = false);
+    window.addEventListener('mousemove', (e) => {
+      if (!drag) return;
+      const aspect = canvas.width / canvas.height;
+      cx -= ((e.clientX - lx) / canvas.width) * zoom * aspect;
+      cy += ((e.clientY - ly) / canvas.height) * zoom;
+      lx = e.clientX; ly = e.clientY;
+      draw();
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      cx = 0; cy = 0; zoom = 3.0; draw();
+    });
+
+    window.addEventListener('resize', draw);
+    draw();
+  </script>
+</body>
+</html>
